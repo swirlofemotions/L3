@@ -1,60 +1,65 @@
-﻿// BookingService.cs - Business logic for bookings
-public class BookingService : IBookingService
-{
-    private readonly IBookingRepository _bookingRepository;
-    private readonly IRoomRepository _roomRepository;
-    private readonly IClientRepository _clientRepository;
-    private readonly IPricingService _pricingService;
+﻿using System;
 
-    public BookingService(IBookingRepository bookingRepository,
-                         IRoomRepository roomRepository,
-                         IClientRepository clientRepository,
-                         IPricingService pricingService)
+public class BookingService
+{
+    public BookingService(ILogger logger, INotificationService notificationService)
     {
-        _bookingRepository = bookingRepository;
-        _roomRepository = roomRepository;
-        _clientRepository = clientRepository;
-        _pricingService = pricingService;
+        Logger = logger;
+        NotificationService = notificationService;
     }
 
-    // Пример метода создания бронирования
-    public async Task<BookingResult> CreateBookingAsync(BookingRequestDto bookingRequest)
+    public ILogger Logger { get; set; }
+    public INotificationService NotificationService { get; set; }
+
+    public Booking CreateBooking(Room room, DateTime startDate, DateTime endDate, double price, string guestName)
     {
-        if (!ValidationService.ValidateBookingRequest(bookingRequest))
-            return BookingResult.Failure("Некорректные данные запроса.");
+        // ИЗВЛЕЧЁННЫЙ МЕТОД ВАЛИДАЦИИ
+        if (!IsValidBookingData(startDate, endDate, price, guestName))
+            return null;
 
-        var availableRooms = await _roomRepository.GetAvailableRoomsAsync(
-            bookingRequest.CheckInDate, bookingRequest.CheckOutDate);
+        var booking = BuildBooking(room, startDate, endDate, price, guestName);
 
-        var selectedRoom = availableRooms
-            .FirstOrDefault(r => r.Category == bookingRequest.RoomCategory);
+        Logger.Log($"Booking created: {guestName} for {room.Name}");
+        NotificationService.SendNotification($"Booking confirmed for {guestName}");
 
-        if (selectedRoom == null)
-            return BookingResult.Failure("Нет свободных номеров выбранной категории.");
+        return booking;
+    }
 
-        decimal totalCost = await _pricingService.CalculateBookingCostAsync(new Booking
+    // НОВЫЙ ИЗВЛЕЧЁННЫЙ МЕТОД 1
+    private bool IsValidBookingData(DateTime startDate, DateTime endDate, double price, string guestName)
+    {
+        if (startDate >= endDate)
         {
-            Room = selectedRoom,
-            CheckInDate = bookingRequest.CheckInDate,
-            CheckOutDate = bookingRequest.CheckOutDate,
-            Services = bookingRequest.Services,
-            ClientId = bookingRequest.ClientId
-        });
+            Logger.Log("Invalid dates");
+            return false;
+        }
 
-        var booking = new Booking
+        if (price < 0)
         {
-            RoomId = selectedRoom.RoomId,
-            Status = BookingStatus.Pending,
-            CheckInDate = bookingRequest.CheckInDate,
-            CheckOutDate = bookingRequest.CheckOutDate,
-            ClientId = bookingRequest.ClientId,
-            TotalCost = totalCost
+            Logger.Log("Invalid price");
+            return false;
+        }
+
+        if (string.IsNullOrEmpty(guestName))
+        {
+            Logger.Log("Guest name is required");
+            return false;
+        }
+
+        return true;
+    }
+
+    // НОВЫЙ ИЗВЛЕЧЁННЫЙ МЕТОД 2
+    private Booking BuildBooking(Room room, DateTime startDate, DateTime endDate, double price, string guestName)
+    {
+        return new Booking
+        {
+            Room = room,
+            StartDate = startDate,
+            EndDate = endDate,
+            Price = price,
+            GuestName = guestName,
+            CreatedAt = DateTime.Now
         };
-
-        await _bookingRepository.AddAsync(booking);
-        Logger.LogInfo($"Создано новое бронирование: КлиентId={booking.ClientId}, Номер={selectedRoom.RoomId}");
-        await NotificationService.SendBookingConfirmationAsync(bookingRequest.ClientEmail, booking.BookingId);
-
-        return BookingResult.Success(booking.BookingId, totalCost);
     }
 }
